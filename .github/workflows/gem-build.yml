@@ -1,13 +1,33 @@
 ---
 name: Build gems
 
-# Cross-compiles the native platform gems through rb-sys-dock
-# (.github/actions/cross-gem-rc2, on rake-compiler-dock 1.13.0.rc2) —
-# the parsanol-ruby layout — and smoke tests every built gem on a
-# matching runner, plus the plain source gem.
+# Build + verify every platform gem and the source gem — the dry-run lane
+# (publish: false) of the shared native-gem-release train (leptris/.github):
+# the plan from lib/eikopixel/supported.rb, the shared rb-sys-dock
+# cross-build action per platform (claricle/.github
+# .github/actions/rb-sys-cross-gem), the ruby-platform source gem, the
+# pre-publish install + round-trip on darwin/mingw runners and linux
+# containers, the Ruby-source parity gate and the plan-derived
+# completeness gate (the train's `gate` job). Nothing is published.
+#
+# Runs on PRs that touch the native release machinery, on
+# workflow_dispatch, and on push to main / pkg/* (post-merge rehearsal).
 on:
   workflow_call:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/gem-build.yml"
+      - ".github/workflows/release.yml"
+      - "lib/eikopixel/supported.rb"
+      - "lib/eikopixel/version.rb"
+      - "Rakefile"
+      - "rakelib/**"
+      - "ext/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/gem_smoke.rb"
+      - ".github/scripts/test_installed_gem.rb"
   push:
     branches: [main, master, "pkg/*"]
 
@@ -15,206 +35,25 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  ci-data:
-    runs-on: ubuntu-22.04
-    outputs:
-      result: ${{ steps.fetch.outputs.result }}
-      platforms: ${{ steps.platforms.outputs.platforms }}
-    steps:
-      - uses: actions/checkout@v4
-
-      # Fail early if the committed Cargo.lock drifted from the manifests:
-      # the cross-gem build runs plain `cargo rustc`, which would re-resolve
-      # and rewrite the lock (the parsanol-ruby#205 lesson).
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Assert the ext lock is consistent with the manifests
-        run: cargo metadata --locked --format-version 1 > /dev/null
-
-      - id: fetch
-        uses: oxidize-rb/actions/fetch-ci-data@v1
-        with:
-          supported-ruby-platforms: |
-            exclude: [x64-mingw32]
-          stable-ruby-versions: |
-            only: [3.2, 3.3, 3.4, 4.0, 4.1]
-
-      # The glibc linux gems are published as -linux-gnu: a bare `-linux`
-      # gem also matches a musl host (Gem::Platform#=== treats the unsuffixed
-      # linux platform as compatible with -linux-musl), so Alpine resolved the
-      # glibc build instead of the -linux-musl one. The musl names unchanged.
-      - name: Name the glibc platforms -linux-gnu
-        id: platforms
-        env:
-          RESULT: ${{ steps.fetch.outputs.result }}
-        run: |
-          echo "platforms=$(jq -c '
-            ."supported-ruby-platforms"
-            | map(if . == "x86_64-linux" then "x86_64-linux-gnu"
-                  elif . == "aarch64-linux" then "aarch64-linux-gnu"
-                  elif . == "arm-linux" then "arm-linux-gnu"
-                  else . end)' <<< "$RESULT")" >> "$GITHUB_OUTPUT"
-
-
-  native:
-    name: Build native gems
-    needs: ci-data
-    runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        ruby-platform: ${{ fromJSON(needs.ci-data.outputs.platforms) }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-
-      # Cross build on rake-compiler-dock 1.13.0.rc2 (adds Ruby 4.1) via
-      # the local cross-gem-rc2 action: rb_sys 0.9.130 pins
-      # rake-compiler-dock = 1.12.0 and upstream oxidize-rb/rb-sys#816 is
-      # rc1 only, so that action swaps in rc2 and rebuilds the rb-sys
-      # image on the rc2 base.
-      - uses: ./.github/actions/cross-gem-rc2
-        id: cross-gem
-        with:
-          platform: ${{ matrix.ruby-platform }}
-          # 4.1 is left out on the two mingw platforms: magnus 0.9.4's
-          # debug.rs passes `index as c_long` (i32 there) while Ruby 4.1
-          # declares rb_len_t as int64_t on 64-bit mingw
-          # (SIZEOF_RB_LEN_T=8), so it does not compile (E0308). Keep
-          # them on 3.2-4.0 until a magnus release handles rb_len_t.
-          ruby-versions: "${{ (matrix.ruby-platform == 'x64-mingw-ucrt' || matrix.ruby-platform == 'aarch64-mingw-ucrt') && '3.2,3.3,3.4,4.0' || '3.2,3.3,3.4,4.0,4.1' }}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cross-gem-${{ matrix.ruby-platform }}
-          path: ${{ steps.cross-gem.outputs.gem-path }}
-          if-no-files-found: error
-
-  smoke-linux:
-    name: Smoke test Linux x86_64
-    needs: native
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-      - uses: actions/download-artifact@v4
-        with:
-          name: cross-gem-x86_64-linux-gnu
-          path: pkg/
-      - name: Install and test gem
-        run: |
-          gem install pkg/eikopixel-*.gem --verbose
-          ruby .github/scripts/test_installed_gem.rb
-
-  smoke-linux-arm:
-    name: Smoke test Linux ARM64
-    needs: native
-    runs-on: ubuntu-22.04-arm
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-      - uses: actions/download-artifact@v4
-        with:
-          name: cross-gem-aarch64-linux-gnu
-          path: pkg/
-      - name: Install and test gem
-        run: |
-          gem install pkg/eikopixel-*.gem --verbose
-          ruby .github/scripts/test_installed_gem.rb
-
-  smoke-macos-arm:
-    name: Smoke test macOS ARM64
-    needs: native
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-      - uses: actions/download-artifact@v4
-        with:
-          name: cross-gem-arm64-darwin
-          path: pkg/
-      - name: Install and test gem
-        run: |
-          gem install pkg/eikopixel-*.gem --verbose
-          ruby .github/scripts/test_installed_gem.rb
-
-  smoke-macos-intel:
-    name: Smoke test macOS x86_64
-    needs: native
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-      - uses: actions/download-artifact@v4
-        with:
-          name: cross-gem-x86_64-darwin
-          path: pkg/
-      - name: Install and test gem
-        run: |
-          gem install pkg/eikopixel-*.gem --verbose
-          ruby .github/scripts/test_installed_gem.rb
-
-  smoke-windows:
-    name: Smoke test Windows x64
-    needs: native
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-      - uses: actions/download-artifact@v4
-        with:
-          name: cross-gem-x64-mingw-ucrt
-          path: pkg/
-      - name: Install and test gem
-        run: |
-          gem install pkg/eikopixel-*.gem --verbose
-          ruby .github/scripts/test_installed_gem.rb
-
-  smoke-windows-arm:
-    name: Smoke test Windows ARM64
-    needs: native
-    runs-on: windows-11-arm
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-      - uses: actions/download-artifact@v4
-        with:
-          name: cross-gem-aarch64-mingw-ucrt
-          path: pkg/
-      - name: Install and test gem
-        run: |
-          gem install pkg/eikopixel-*.gem --verbose
-          ruby .github/scripts/test_installed_gem.rb
-
-  source:
-    name: Build source gem
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1
-        with:
-          ruby-version: "3.4"
-          bundler-cache: true
-          cargo-cache: true
-      - name: Build source gem
-        run: bundle exec rake gem:native:any
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cross-gem-any
-          path: pkg/*.gem
-          if-no-files-found: error
+  build:
+    name: "Build + verify (dry run, publish: false)"
+    uses: leptris/.github/.github/workflows/native-gem-release.yml@main
+    with:
+      gem: eikopixel
+      version_file: lib/eikopixel/version.rb
+      source_command: bundle exec rake gem:native:any
+      smoke_script: scripts/gem_smoke.rb
+      bundle_glob: lib/eikopixel/{minor}/eikopixel_ruby.so
+      build_action: claricle/.github/.github/actions/rb-sys-cross-gem@73ddf9c7dfca3db825cafecd6ecccb0a0a7aa90c
+      # the source gem compiles the Rust extension at install — the
+      # verify container carries no Rust toolchain
+      source_verify: false
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      publish: false
+    secrets: inherit
+    permissions:
+      contents: read
