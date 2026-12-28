@@ -1,16 +1,21 @@
 name: release
 
-# Publishes the eikopixel gem for every supported platform through the
-# rb-sys-dock cross-gem matrix (.github/actions/cross-gem-rc2, on
-# rake-compiler-dock 1.13.0.rc2), the parsanol-ruby release layout: one
-# precompiled native gem per platform
-# plus the plain ruby-platform SOURCE gem (compile on install). Versions
-# are bumped in lib/eikopixel/version.rb before dispatching; every pkg/*.gem is
-# pushed to rubygems.org through Trusted Publishing (OIDC): the
-# rubygems/configure-rubygems-credentials step exchanges the Actions
-# id-token for a short-lived push credential. The gem's Trusted Publisher
-# entry on rubygems.org must allow owner=eikopixel, repo=eikopixel-ruby,
-# workflow=release.yml.
+# Publishes eikopixel: the precompiled native platform gems (one per
+# platform) and the plain ruby-platform SOURCE gem (compile on install).
+# The build, verification and completeness gates run through the shared
+# native-gem-release train (leptris/.github) in build-only mode
+# (publish: false) with the shared rb-sys-dock cross-build action
+# (claricle/.github .github/actions/rb-sys-cross-gem); the publish job
+# stays in THIS workflow because RubyGems Trusted Publishing matches the
+# OIDC job_workflow_ref claim, which names this file. The gem's Trusted
+# Publisher entry on rubygems.org must allow owner=eikopixel,
+# repo=eikopixel-ruby, workflow=release.yml.
+#
+# Versions are bumped in lib/eikopixel/version.rb before dispatching;
+# every pkg/*.gem is pushed to rubygems.org through Trusted Publishing
+# (OIDC): the rubygems/configure-rubygems-credentials step exchanges the
+# Actions id-token for a short-lived push credential. An already-pushed
+# gem/version is treated as success (idempotent).
 on:
   workflow_dispatch:
 
@@ -24,107 +29,41 @@ permissions:
   contents: read
 
 jobs:
-  ci-data:
-    name: Fetch CI data
-    runs-on: ubuntu-latest
-    outputs:
-      result: ${{ steps.fetch.outputs.result }}
-      platforms: ${{ steps.platforms.outputs.platforms }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Assert the ext lock is consistent with the manifests
-        run: cargo metadata --locked --format-version 1 > /dev/null
-
-      - id: fetch
-        uses: oxidize-rb/actions/fetch-ci-data@v1
-        with:
-          supported-ruby-platforms: |
-            exclude: [x64-mingw32]
-          stable-ruby-versions: |
-            only: [3.2, 3.3, 3.4, 4.0, 4.1]
-
-      # The glibc linux gems are published as -linux-gnu: a bare `-linux`
-      # gem also matches a musl host (Gem::Platform#=== treats the unsuffixed
-      # linux platform as compatible with -linux-musl), so Alpine resolved the
-      # glibc build instead of the -linux-musl one. The musl names unchanged.
-      - name: Name the glibc platforms -linux-gnu
-        id: platforms
-        env:
-          RESULT: ${{ steps.fetch.outputs.result }}
-        run: |
-          echo "platforms=$(jq -c '
-            ."supported-ruby-platforms"
-            | map(if . == "x86_64-linux" then "x86_64-linux-gnu"
-                  elif . == "aarch64-linux" then "aarch64-linux-gnu"
-                  elif . == "arm-linux" then "arm-linux-gnu"
-                  else . end)' <<< "$RESULT")" >> "$GITHUB_OUTPUT"
-
-
   build:
-    name: Cross-build gems
-    needs: ci-data
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        ruby-platform: ${{ fromJSON(needs.ci-data.outputs.platforms) }}
-    steps:
-      - uses: actions/checkout@v4
+    name: "Build (shared train, publish: false)"
+    uses: leptris/.github/.github/workflows/native-gem-release.yml@main
+    with:
+      gem: eikopixel
+      version_file: lib/eikopixel/version.rb
+      source_command: bundle exec rake gem:native:any
+      smoke_script: scripts/gem_smoke.rb
+      bundle_glob: lib/eikopixel/{minor}/eikopixel_ruby.so
+      build_action: claricle/.github/.github/actions/rb-sys-cross-gem@73ddf9c7dfca3db825cafecd6ecccb0a0a7aa90c
+      # the source gem compiles the Rust extension at install — the
+      # verify container carries no Rust toolchain
+      source_verify: false
+      publish: false
+    secrets: inherit
+    permissions:
+      contents: read
 
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-
-      # Cross build on rake-compiler-dock 1.13.0.rc2 (adds Ruby 4.1) via
-      # the local cross-gem-rc2 action: rb_sys 0.9.130 pins
-      # rake-compiler-dock = 1.12.0 and upstream oxidize-rb/rb-sys#816 is
-      # rc1 only, so that action swaps in rc2 and rebuilds the rb-sys
-      # image on the rc2 base.
-      - uses: ./.github/actions/cross-gem-rc2
-        id: cross-gem
-        with:
-          platform: ${{ matrix.ruby-platform }}
-          # 4.1 is left out on the two mingw platforms: magnus 0.9.4's
-          # debug.rs passes `index as c_long` (i32 there) while Ruby 4.1
-          # declares rb_len_t as int64_t on 64-bit mingw
-          # (SIZEOF_RB_LEN_T=8), so it does not compile (E0308). Keep
-          # them on 3.2-4.0 until a magnus release handles rb_len_t.
-          ruby-versions: "${{ (matrix.ruby-platform == 'x64-mingw-ucrt' || matrix.ruby-platform == 'aarch64-mingw-ucrt') && '3.2,3.3,3.4,4.0' || '3.2,3.3,3.4,4.0,4.1' }}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cross-gem-${{ matrix.ruby-platform }}
-          path: ${{ steps.cross-gem.outputs.gem-path }}
-          if-no-files-found: error
-
-  release:
-    name: Release
+  publish:
+    name: Publish
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
 
-      - name: Install gem dependencies
-        run: bundle install
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          pattern: cross-gem-*
+          pattern: pkg-*
           merge-multiple: true
           path: pkg/
-
-      # The plain ruby-platform gem: compile-on-install, binary-free.
-      - name: Package the source gem
-        run: bundle exec rake gem:native:any
 
       - name: List built gems
         run: ls -la pkg/
