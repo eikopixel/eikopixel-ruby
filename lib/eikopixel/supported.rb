@@ -38,7 +38,7 @@ module Eikopixel
     # the windows-11-arm runner verifies only those minors).
     MINORS_BY_PLATFORM = {
       "x64-mingw-ucrt" => %w[3.2 3.3 3.4 4.0],
-      "aarch64-mingw-ucrt" => %w[3.4 4.0]
+      "aarch64-mingw-ucrt" => %w[3.4 4.0],
     }.freeze
 
     def self.minors_for(platform)
@@ -48,7 +48,7 @@ module Eikopixel
     # Workflow map shape: "plat:min_a_min_b ..." (underscores between
     # the minors). Built from platforms/minors_for — never a copy.
     def self.minors_map
-      platforms.map { |p| "#{p}:#{minors_for(p).join("_")}" }.join(" ")
+      platforms.map { |p| "#{p}:#{minors_for(p).join('_')}" }.join(" ")
     end
 
     # The max GLIBC_2.X symbol version the gnu platform gems bind (the
@@ -58,7 +58,7 @@ module Eikopixel
     GLIBC_FLOORS = {
       "x86_64-linux-gnu" => 34,
       "aarch64-linux-gnu" => 34,
-      "arm-linux-gnu" => 34
+      "arm-linux-gnu" => 34,
     }.freeze
 
     def self.glibc_floor_for(platform)
