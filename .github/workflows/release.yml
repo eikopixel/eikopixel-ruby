@@ -52,8 +52,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write
+      attestations: write
     steps:
       - uses: ruby/setup-ruby@v1
         with:
@@ -67,6 +68,15 @@ jobs:
 
       - name: List built gems
         run: ls -la pkg/
+
+      # SHA256SUMS manifest + SLSA build provenance for the built gem set
+      # (source gem + every platform gem); runs before the push so an
+      # unattested build never reaches rubygems.org.
+      - name: Generate the release provenance
+        id: provenance
+        uses: claricle/.github/.github/actions/release-provenance@34301197a16d42202a6eccc24e8de1bd7a799a43
+        with:
+          artifacts: pkg/*.gem
 
       - name: Configure RubyGems credentials for Trusted Publishing
         uses: rubygems/configure-rubygems-credentials@v2.1.0
@@ -94,3 +104,11 @@ jobs:
             final_rc="$rc"
           done
           exit "$final_rc"
+
+      # The gems ride the tag's GitHub release with the manifest and the
+      # provenance bundle; re-dispatches clobber the same-named assets.
+      - name: Attach the gems and provenance to the GitHub release
+        uses: claricle/.github/.github/actions/release-attach@34301197a16d42202a6eccc24e8de1bd7a799a43
+        with:
+          tag: ${{ needs.build.outputs.tag }}
+          directory: ${{ steps.provenance.outputs.directory }}
