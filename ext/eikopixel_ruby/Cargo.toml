@@ -12,7 +12,7 @@ description = "Ruby bindings for eikopixel (the Eikogram Pixel Model)"
 crate-type = ["cdylib"]
 
 [dependencies]
-magnus = "0.9"
+magnus = "0.9.5"
 # The Eikogram Pixel Model: the format-free raster surface and its projection
 # traits (`ToSurface` / `FromSurface`).
 eikopixel = "0.1.1"
