@@ -13,9 +13,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 magnus = "0.9.5"
-# The Eikogram Pixel Model: the format-free raster surface and its projection
-# traits (`ToSurface` / `FromSurface`).
-eikopixel = "0.1.1"
+# The Eikogram Pixel Model: the format-free raster surface, colour semantics,
+# multi-frame animation vocabulary and projection traits.
+eikopixel = "0.2.1"
 # rb-sys 0.9.130 has no Rust stable-API implementation for Ruby 4.1 yet;
 # the compiled C fallback keeps Ruby 4.1 builds working (magnus turns the
 # rb-sys default features off). Ruby 3.2-4.0 still use the Rust impls.

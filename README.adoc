@@ -8,9 +8,13 @@ super-model — and the `eikopixel` command for the eikopixel raster family.
 The pixel model is the native binding to the
 https://crates.io/crates/eikopixel[`eikopixel`] Rust crate: a `Surface` is a
 decoded, format-free pixel surface carrying its pixel layout (`ColorType`),
-colour space (`ColorSpace`), palette and row-major pixel buffer. Format models
-(PNG, DIB, ...) project to and from it through the crate's `ToSurface` /
-`FromSurface` traits. The same `eikopixel` command wraps the
+colour space (`ColorSpace`), palette, embedded ICC profile (`IccProfile`) and
+row-major pixel buffer. `Animation`, `Frame`, `FrameDelay`, `DisposeOp`,
+`BlendOp` and `LoopCount` carry multi-frame framing over the same `Surface`
+type. Format models (PNG, DIB, ...) project to and from it through the crate's
+`ToSurface` / `FromSurface` traits; `Eikopixel::ToNativeSurface` and
+`Eikopixel::ToAnimation` are the Ruby hooks for native-layout and multi-frame
+projections. The same `eikopixel` command wraps the
 link:https://github.com/eikopixel/eikopixel-png-ruby[eikopixel-png]
 conformance validator (`Eikopixel::Png`) and validates PNG, MNG and JNG
 streams from the command line, reporting the checks that ran.
@@ -43,6 +47,7 @@ surface.pixels       # => "\x07\x00\x00\xFF\x07\x00\x00\xFF" (ASCII-8BIT)
 surface.palette      # => []
 surface.color_type   # => :rgba8
 surface.color_space  # => :srgb
+surface.icc_profile  # => nil (or an Eikopixel::IccProfile)
 surface.rgba8_pixels # => the tightly packed RGBA-8 bytes
 ----
 
@@ -53,11 +58,46 @@ and raises `Eikopixel::LossError` when the pixel buffer is not
 Integers (0..255).
 
 `Eikopixel::Surface.new(width:, height:, stride:, pixels:, palette: [],
-color_type: :rgba8, color_space: :srgb)` builds a surface from its fields
-directly. `pixels` is the row-major pixel buffer (`stride * height` bytes for a
-full surface) and `palette` an Array of `Eikopixel::PaletteEntry`, used when
-`color_type` is `:indexed8`. Two surfaces are equal when all their fields are
-equal.
+color_type: :rgba8, color_space: :srgb, icc_profile: nil)` builds a surface
+from its fields directly. `pixels` is the row-major pixel buffer
+(`stride * height` bytes for a full surface), `palette` an Array of
+`Eikopixel::PaletteEntry`, used when `color_type` is `:indexed8`, and
+`icc_profile` an optional `Eikopixel::IccProfile`. Two surfaces are equal when
+all their fields are equal.
+
+=== Constructors
+
+Each `Surface.from_*` constructor builds a tightly packed surface (the stride
+is the row width in bytes) and raises `Eikopixel::LossError` when `pixels` is
+not the expected size. `pixels` is a binary String or an Array of byte Integers
+(0..255).
+
+[cols="2,1,1,1",options="header"]
+|===
+|Constructor|`color_type`|`color_space`|Bytes per pixel
+
+|`Surface.from_rgba8(width, height, pixels)`|`:rgba8`|`:srgb`|4
+|`Surface.from_rgb8(width, height, pixels)`|`:rgb8`|`:srgb`|3
+|`Surface.from_indexed8(width, height, pixels, palette)`|`:indexed8`|`:srgb`|1
+|`Surface.from_gray8(width, height, pixels)`|`:gray8`|`:gray`|1
+|`Surface.from_gray_alpha8(width, height, pixels)`|`:gray_alpha8`|`:gray`|2
+|`Surface.from_rgba16(width, height, pixels)`|`:rgba16`|`:srgb`|8
+|`Surface.from_rgb16(width, height, pixels)`|`:rgb16`|`:srgb`|6
+|`Surface.from_gray16(width, height, pixels)`|`:gray16`|`:gray`|2
+|`Surface.from_gray_alpha16(width, height, pixels)`|`:gray_alpha16`|`:gray`|4
+|`Surface.from_cmyk8(width, height, pixels)`|`:cmyk8`|`:cmyk`|4
+|===
+
+`from_indexed8` takes `palette` as an Array of `Eikopixel::PaletteEntry`. The
+16-bit layouts store every channel as two bytes, most-significant byte first
+(big-endian):
+
+[source,ruby]
+----
+surface = Eikopixel::Surface.from_rgba16(2, 1, (0..15).to_a)
+surface.rgba16_at(0, 0) # => [0x0001, 0x0203, 0x0405, 0x0607]
+surface.rgba16_at(1, 0) # => [0x0809, 0x0a0b, 0x0c0d, 0x0e0f]
+----
 
 === Colour types and colour spaces
 
@@ -79,12 +119,43 @@ equal.
 
 |`:gray_alpha8` (`Eikopixel::ColorType::GRAY_ALPHA8`)
 |two 8-bit channels per pixel: luminance, alpha
+
+|`:rgba16` (`Eikopixel::ColorType::RGBA16`)
+|four 16-bit big-endian channels per pixel: red, green, blue, alpha
+
+|`:rgb16` (`Eikopixel::ColorType::RGB16`)
+|three 16-bit big-endian channels per pixel: red, green, blue
+
+|`:gray16` (`Eikopixel::ColorType::GRAY16`)
+|one 16-bit big-endian luminance channel per pixel
+
+|`:gray_alpha16` (`Eikopixel::ColorType::GRAY_ALPHA16`)
+|two 16-bit big-endian channels per pixel: luminance, alpha
+
+|`:cmyk8` (`Eikopixel::ColorType::CMYK8`)
+|four 8-bit channels per pixel: cyan, magenta, yellow, black
 |===
 
-`color_space` is `:srgb` (`Eikopixel::ColorSpace::SRGB`) or `:unspecified`
-(`Eikopixel::ColorSpace::UNSPECIFIED`). Both `color_type` and `color_space`
-accept the Symbols the constants name, or the Rust variant names as Strings
-(`"GrayAlpha8"`, `"Srgb"`).
+The `Eikopixel::ColorType` module reports the layout geometry for any layout
+name (Symbol, String or Rust variant spelling):
+
+[source,ruby]
+----
+ct = Eikopixel::ColorType
+ct.bytes_per_pixel(:gray_alpha16) # => 4
+ct.channels(:gray_alpha16)        # => 2
+ct.channel_bits(:gray_alpha16)    # => 16
+ct.is_indexed?(:indexed8)         # => true
+ct.indexed?(:indexed8)            # => true
+ct.label(:gray_alpha16)           # => "gray+alpha-16"
+----
+
+`color_space` is `:srgb` (`Eikopixel::ColorSpace::SRGB`), `:gray`
+(`Eikopixel::ColorSpace::GRAY`), `:cmyk` (`Eikopixel::ColorSpace::CMYK`) or
+`:unspecified` (`Eikopixel::ColorSpace::UNSPECIFIED`). Both `color_type` and
+`color_space` accept the Symbols the constants name, or Strings such as
+`"GrayAlpha16"` / `"gray+alpha-16"` and `"Srgb"`. `Surface#with_color_space`
+returns a copy with a different colour space and leaves the original unchanged.
 
 === PaletteEntry
 
@@ -100,7 +171,27 @@ entry.alpha # => 255
 `Eikopixel::PaletteEntry.new(red, green, blue, alpha)` stores one palette
 entry in channel order, each channel 0..255.
 
-=== rgba8_pixels
+=== Pixel accessors
+
+`pixels_as(color_type)` returns the tightly packed pixel bytes when the surface
+has exactly that colour type; each layout also has a dedicated accessor:
+
+[source,ruby]
+----
+surface.rgba8_pixels        # RGBA-8
+surface.rgb8_pixels         # RGB-8
+surface.indexed8_pixels     # indexed-8 (the palette indices)
+surface.gray8_pixels        # gray-8
+surface.gray_alpha8_pixels  # gray+alpha-8
+surface.rgba16_pixels       # RGBA-16 (big-endian)
+surface.rgb16_pixels        # RGB-16 (big-endian)
+surface.gray16_pixels       # gray-16 (big-endian)
+surface.gray_alpha16_pixels # gray+alpha-16 (big-endian)
+surface.cmyk8_pixels        # CMYK-8
+surface.pixels_as(:gray8)   # the bytes, or raises LossError
+----
+
+Asking for another layout raises `Eikopixel::LossError`:
 
 [source,ruby]
 ----
@@ -115,11 +206,103 @@ rescue Eikopixel::LossError => e
 end
 ----
 
-`Surface#rgba8_pixels` returns the tightly packed RGBA-8 bytes, raising
-`Eikopixel::LossError` when the surface is not RGBA-8 or its stride and pixel
-buffer do not match its extent.
+`rgba8_at(x, y)` reads one RGBA-8 pixel as four 8-bit channels and
+`rgba16_at(x, y)` reads one RGBA-16 pixel as four 16-bit channel values; both
+raise `Eikopixel::LossError` when the surface has another layout or `(x, y)` is
+outside the surface.
 
-=== LossReport
+=== IccProfile
+
+[source,ruby]
+----
+profile = Eikopixel::IccProfile.new("\x00".b * 128) # unnamed
+profile.data # => the raw ICC bytes (ASCII-8BIT)
+profile.name # => nil
+
+named = Eikopixel::IccProfile.named("sRGB IEC61966-2.1", icc_bytes)
+named.name # => "sRGB IEC61966-2.1"
+explicit = Eikopixel::IccProfile.new(icc_bytes, "sRGB IEC61966-2.1") # same
+
+profiled = surface.with_icc_profile(named)
+profiled.icc_profile # => the IccProfile
+surface.icc_profile  # => nil (the original is unchanged)
+----
+
+`Surface#with_icc_profile(profile)` returns a copy carrying the profile;
+`Surface.new` also accepts `icc_profile:`. Surfaces compare and hash by their
+profile too.
+
+=== Frames and animations
+
+[source,ruby]
+----
+delay = Eikopixel::FrameDelay.new(3, 100) # 3/100 seconds
+delay.numerator    # => 3
+delay.denominator  # => 100
+delay.as_seconds   # => 0.03
+delay.zero?        # => false
+Eikopixel::FrameDelay.new       # => 0/1
+Eikopixel::FrameDelay.new(1, 0) # => 1/1 (zero denominator normalised)
+Eikopixel::FrameDelay::ZERO     # => 0/1 (frozen, Ractor-shareable)
+
+frame = Eikopixel::Frame.new(surface) # full-canvas frame at the origin
+               .with_offset(2, 3)     # canvas position of the top-left corner
+               .with_delay(delay)
+               .with_dispose(Eikopixel::DisposeOp::BACKGROUND)
+               .with_blend(Eikopixel::BlendOp::OVER)
+frame.x; frame.y  # => 2, 3
+frame.surface     # => the frame's Surface (a fresh copy)
+frame.delay       # => FrameDelay
+frame.dispose     # => :background
+frame.blend       # => :over
+----
+
+`Frame` is immutable: `with_offset`, `with_delay`, `with_dispose` and
+`with_blend` return a new `Frame`. `with_dispose` and `with_blend` also accept
+Strings (`"keep"`, `"background"`, `"previous"`; `"source"`, `"over"`).
+`DisposeOp` constants are `KEEP`, `BACKGROUND` and `PREVIOUS`; `BlendOp`
+constants are `SOURCE` and `OVER`.
+
+`LoopCount` says how often an animation plays:
+`Eikopixel::LoopCount.times(n)` (with `#count == n`, `#forever? == false`),
+`Eikopixel::LoopCount.new(n)` (same), `Eikopixel::LoopCount.forever` or
+`Eikopixel::LoopCount::FOREVER` (`#count` nil, `#forever? == true`).
+
+[source,ruby]
+----
+animation = Eikopixel::Animation.new(4, 5) # canvas width x height
+animation.width, animation.height        # => 4, 5
+animation.frames                         # => []
+animation.frame_count                    # => 0
+animation.loop_count                     # => LoopCount.times(1)
+animation.color_space                    # => :srgb
+animation.icc_profile                    # => nil
+animation.poster                         # => nil
+
+animation.push_frame(frame) # appends in place, returns nil
+animation.frame_count       # => 1
+----
+
+An `Animation` is mutable: `push_frame(frame)` appends to it, and the `with_*`
+builders set a field and return the same animation for chaining:
+
+[source,ruby]
+----
+animation = Eikopixel::Animation.new(4, 5)
+                       .with_frame(frame)
+                       .with_loop_count(Eikopixel::LoopCount::FOREVER)
+                       .with_color_space(:srgb)
+                       .with_icc_profile(named)
+                       .with_poster(poster)
+animation.frame_count # => 1
+----
+
+`with_frame` appends a frame, `with_loop_count` sets the loop policy,
+`with_color_space` and `with_icc_profile` set the shared colour semantics, and
+`with_poster` sets the still image for decoders that do not play the sequence.
+`frames`, `poster`, `surface` and `icc_profile` return fresh copies.
+
+=== LossReport and LossEntry
 
 `Eikopixel::LossReport` is the report a projection carries: empty when
 faithful, one message per loss when loud. It doubles as the projection error:
@@ -130,6 +313,7 @@ failure.
 ----
 report = Eikopixel::LossReport.new
 report.faithful? # => true
+report.entries   # => []
 report.losses    # => []
 report.to_s      # => "no loss"
 
@@ -139,11 +323,45 @@ report.push("second loss")
 report.losses    # => ["surface pixel buffer size overflows", "second loss"]
 report.to_s      # => "surface pixel buffer size overflows; second loss"
 report.into_losses # => the recorded loss messages
+entry = report.entries.first
+entry.code       # => nil (crate losses carry a message only)
+entry.detail     # => "surface pixel buffer size overflows"
+entry.to_s       # => "surface pixel buffer size overflows"
 ----
 
 `LossReport.single` and `LossReport#push` accept a String or Symbol.
-`Eikopixel::LossError#report` carries the `Eikopixel::LossReport` of the
-failed operation.
+`LossReport#entries` returns one `Eikopixel::LossEntry` per recorded loss, in
+order; `Eikopixel::LossEntry.new(detail, code = nil)` builds one directly.
+`Eikopixel::LossError#report` carries the `Eikopixel::LossReport` of the failed
+operation.
+
+=== Projection hooks
+
+`Eikopixel::ToNativeSurface` and `Eikopixel::ToAnimation` are Ruby modules
+mirroring the crate's traits. A format model includes the module and
+implements the method:
+
+[source,ruby]
+----
+class MyFormatModel
+  include Eikopixel::ToNativeSurface
+
+  def to_native_surface
+    Eikopixel::Surface.from_rgba16(width, height, pixels)
+  end
+end
+
+class MyAnimatedFormatModel
+  include Eikopixel::ToAnimation
+
+  def to_animation
+    animation # or nil for a single-frame source
+  end
+end
+----
+
+Without an implementation the default methods raise `NotImplementedError`.
+Projection failures raise `Eikopixel::LossError` carrying a `LossReport`.
 
 == The eikopixel command
 
