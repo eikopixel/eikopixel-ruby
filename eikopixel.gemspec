@@ -13,11 +13,14 @@ Gem::Specification.new do |spec|
                  "and the eikopixel command"
   spec.description = <<~HEREDOC
     The Ruby package of the Eikogram Pixel Model — the format-free raster
-    super-model (Eikopixel::Surface, Eikopixel::ColorType, Eikopixel::ColorSpace,
-    Eikopixel::PaletteEntry, Eikopixel::LossReport) — and the `eikopixel`
-    command, which validates PNG (and MNG/JNG) files with the eikopixel-png
-    conformance validator, applies named validation profiles, and reports the
-    checks it ran in plain text or JSON.
+    super-model (Eikopixel::Surface, Eikopixel::IccProfile, Eikopixel::Animation,
+    Eikopixel::Frame, Eikopixel::FrameDelay, Eikopixel::LoopCount,
+    Eikopixel::PaletteEntry, Eikopixel::LossReport, Eikopixel::LossEntry,
+    Eikopixel::ColorType, Eikopixel::ColorSpace, Eikopixel::DisposeOp,
+    Eikopixel::BlendOp) — and the `eikopixel` command, which validates PNG
+    (and MNG/JNG) files with the eikopixel-png conformance validator, applies
+    named validation profiles, and reports the checks it ran in plain text or
+    JSON.
   HEREDOC
 
   spec.homepage = "https://github.com/eikopixel/eikopixel-ruby"

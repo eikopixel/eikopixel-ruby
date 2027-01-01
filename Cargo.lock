@@ -63,9 +63,9 @@ dependencies = [
 
 [[package]]
 name = "eikopixel"
-version = "0.1.1"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7166883fea258cdf3476ede0d6ebaa67107f12637b35e16e70abcbecda1c72c"
+checksum = "33a28878044a9ff9d16088eb3e80c9029d02ae082cdd06fe9a1728734f0fd39c"
 
 [[package]]
 name = "eikopixel_ruby"

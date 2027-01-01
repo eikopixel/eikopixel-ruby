@@ -19,7 +19,8 @@ RSpec.describe Eikopixel do
     end
 
     it "shares the model vocabulary" do
-      vocabularies = [Eikopixel::ColorType, Eikopixel::ColorSpace]
+      vocabularies = [Eikopixel::ColorType, Eikopixel::ColorSpace,
+                      Eikopixel::DisposeOp, Eikopixel::BlendOp]
 
       expect(vocabularies).to all(
         satisfy do |vocabulary|
@@ -27,6 +28,15 @@ RSpec.describe Eikopixel do
           names.all? { |name| Ractor.shareable?(vocabulary.const_get(name)) }
         end,
       )
+    end
+
+    it "shares the framing constants and frozen values" do
+      constants = [Eikopixel::FrameDelay::ZERO, Eikopixel::LoopCount::FOREVER]
+      surface = Eikopixel::Surface.from_rgba16(1, 1, (0..7).to_a).freeze
+
+      expect(constants).to all(be_frozen)
+      expect(constants).to all(satisfy { |value| Ractor.shareable?(value) })
+      expect(Ractor.shareable?(surface)).to be(true)
     end
   end
 
@@ -83,6 +93,83 @@ RSpec.describe Eikopixel do
       end)
 
       expect(error).to eq(["Eikopixel::LossError", false])
+    end
+
+    it "builds a 16-bit surface with an ICC profile" do
+      result = ractor_result(Ractor.new do
+        profile = Eikopixel::IccProfile.named("sRGB", [0xde, 0xad])
+        surface = Eikopixel::Surface.from_rgba16(1, 1, (0..7).to_a)
+        profiled = surface.with_icc_profile(profile)
+        [profiled.rgba16_at(0, 0), profiled.icc_profile.name,
+         Eikopixel::ColorType.label(:rgba16),
+         Eikopixel::ColorType.channel_bits(:rgba16)]
+      end)
+
+      expect(result).to eq(
+        [[0x0001, 0x0203, 0x0405, 0x0607], "sRGB", "RGBA-16", 16],
+      )
+    end
+
+    it "builds a frame in the worker" do
+      result = ractor_result(Ractor.new do
+        surface = Eikopixel::Surface.from_rgba8(1, 1, [1, 2, 3, 4])
+        frame = Eikopixel::Frame.new(surface)
+                              .with_delay(Eikopixel::FrameDelay.new(3, 100))
+                              .with_dispose(Eikopixel::DisposeOp::BACKGROUND)
+                              .with_blend(Eikopixel::BlendOp::OVER)
+        [frame.delay.as_seconds, frame.dispose, frame.blend]
+      end)
+
+      expect(result).to eq([0.03, :background, :over])
+    end
+
+    it "builds and mutates an animation in the worker" do
+      result = ractor_result(Ractor.new do
+        surface = Eikopixel::Surface.from_rgba8(1, 1, [1, 2, 3, 4])
+        frame = Eikopixel::Frame.new(surface)
+        animation = Eikopixel::Animation.new(2, 2)
+                              .with_frame(frame)
+                              .with_loop_count(Eikopixel::LoopCount::FOREVER)
+        animation.push_frame(frame)
+        [animation.frame_count, animation.loop_count.forever?,
+         animation.frames.last.x]
+      end)
+
+      expect(result).to eq([2, true, 0])
+    end
+
+    it "reads the shareable framing constants in the worker" do
+      result = ractor_result(Ractor.new do
+        [Eikopixel::FrameDelay::ZERO.numerator,
+         Eikopixel::FrameDelay::ZERO.denominator,
+         Eikopixel::LoopCount::FOREVER.count,
+         Eikopixel::LoopCount::FOREVER.forever?]
+      end)
+
+      expect(result).to eq([0, 1, nil, true])
+    end
+
+    it "shares a frozen surface with a worker" do
+      surface = Eikopixel::Surface.from_rgba16(1, 1, (0..7).to_a)
+      expect(Ractor.shareable?(surface.freeze)).to be(true)
+
+      result = ractor_result(Ractor.new(surface) do |shared|
+        [shared.rgba16_at(0, 0), shared.icc_profile]
+      end)
+
+      expect(result).to eq([[0x0001, 0x0203, 0x0405, 0x0607], nil])
+    end
+
+    it "reads loss entries from a raised LossError" do
+      result = ractor_result(Ractor.new do
+        Eikopixel::Surface.from_rgb8(1, 1, [1, 2])
+        nil
+      rescue Eikopixel::LossError => e
+        [e.report.entries.first.detail, e.report.entries.first.code]
+      end)
+
+      expect(result)
+        .to eq(["RGB-8 surface of 1x1 expects 3 bytes, got 2", nil])
     end
   end
 

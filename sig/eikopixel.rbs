@@ -8,11 +8,36 @@ module Eikopixel
     INDEXED8: Symbol
     GRAY8: Symbol
     GRAY_ALPHA8: Symbol
+    RGBA16: Symbol
+    RGB16: Symbol
+    GRAY16: Symbol
+    GRAY_ALPHA16: Symbol
+    CMYK8: Symbol
+
+    def self.bytes_per_pixel: (Symbol | String color_type) -> Integer
+    def self.channels: (Symbol | String color_type) -> Integer
+    def self.channel_bits: (Symbol | String color_type) -> Integer
+    def self.is_indexed?: (Symbol | String color_type) -> bool
+    def self.indexed?: (Symbol | String color_type) -> bool
+    def self.label: (Symbol | String color_type) -> String
   end
 
   module ColorSpace
     SRGB: Symbol
+    GRAY: Symbol
+    CMYK: Symbol
     UNSPECIFIED: Symbol
+  end
+
+  module DisposeOp
+    KEEP: Symbol
+    BACKGROUND: Symbol
+    PREVIOUS: Symbol
+  end
+
+  module BlendOp
+    SOURCE: Symbol
+    OVER: Symbol
   end
 
   class PaletteEntry
@@ -28,6 +53,18 @@ module Eikopixel
     def inspect: () -> String
   end
 
+  class IccProfile
+    def self.new: (String | Array[Integer] data, ?(String | Symbol)? name) -> IccProfile
+    def self.named: (String | Symbol name, String | Array[Integer] data) -> IccProfile
+
+    def data: () -> String
+    def name: () -> String?
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
   class Surface
     def self.new: (
       width: Integer,
@@ -36,14 +73,63 @@ module Eikopixel
       pixels: String | Array[Integer],
       ?palette: Array[PaletteEntry] | nil,
       ?color_type: Symbol | String | nil,
-      ?color_space: Symbol | String | nil
+      ?color_space: Symbol | String | nil,
+      ?icc_profile: IccProfile | nil
     ) -> Surface
     def self.from_rgba8: (
       Integer width,
       Integer height,
       String | Array[Integer] pixels
     ) -> Surface
+    def self.from_rgb8: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_indexed8: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels,
+      Array[PaletteEntry] palette
+    ) -> Surface
+    def self.from_gray8: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_gray_alpha8: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_rgba16: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_rgb16: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_gray16: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_gray_alpha16: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
+    def self.from_cmyk8: (
+      Integer width,
+      Integer height,
+      String | Array[Integer] pixels
+    ) -> Surface
 
+    def with_color_space: (Symbol | String color_space) -> Surface
+    def with_icc_profile: (IccProfile profile) -> Surface
     def width: () -> Integer
     def height: () -> Integer
     def stride: () -> Integer
@@ -51,7 +137,109 @@ module Eikopixel
     def palette: () -> Array[PaletteEntry]
     def color_type: () -> Symbol
     def color_space: () -> Symbol
+    def icc_profile: () -> IccProfile?
+    def pixels_as: (Symbol | String color_type) -> String
     def rgba8_pixels: () -> String
+    def rgb8_pixels: () -> String
+    def indexed8_pixels: () -> String
+    def gray8_pixels: () -> String
+    def gray_alpha8_pixels: () -> String
+    def rgba16_pixels: () -> String
+    def rgb16_pixels: () -> String
+    def gray16_pixels: () -> String
+    def gray_alpha16_pixels: () -> String
+    def cmyk8_pixels: () -> String
+    def rgba8_at: (Integer x, Integer y) -> Array[Integer]
+    def rgba16_at: (Integer x, Integer y) -> Array[Integer]
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
+  class FrameDelay
+    ZERO: FrameDelay
+
+    def self.new: (?Integer numerator, ?Integer denominator) -> FrameDelay
+    def self.zero: () -> FrameDelay
+
+    def numerator: () -> Integer
+    def denominator: () -> Integer
+    def as_seconds: () -> Float
+    def is_zero?: () -> bool
+    def zero?: () -> bool
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
+  class LoopCount
+    FOREVER: LoopCount
+
+    def self.new: (?Integer count) -> LoopCount
+    def self.times: (Integer count) -> LoopCount
+    def self.forever: () -> LoopCount
+
+    def is_forever?: () -> bool
+    def forever?: () -> bool
+    def count: () -> Integer?
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
+  class Frame
+    def self.new: (Surface surface) -> Frame
+
+    def with_offset: (Integer x, Integer y) -> Frame
+    def with_delay: (FrameDelay delay) -> Frame
+    def with_dispose: (Symbol | String dispose) -> Frame
+    def with_blend: (Symbol | String blend) -> Frame
+
+    def surface: () -> Surface
+    def x: () -> Integer
+    def y: () -> Integer
+    def delay: () -> FrameDelay
+    def dispose: () -> Symbol
+    def blend: () -> Symbol
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
+  class Animation
+    def self.new: (Integer width, Integer height) -> Animation
+
+    def push_frame: (Frame frame) -> nil
+    def frame_count: () -> Integer
+    def with_loop_count: (LoopCount loop_count) -> Animation
+    def with_frame: (Frame frame) -> Animation
+    def with_color_space: (Symbol | String color_space) -> Animation
+    def with_icc_profile: (IccProfile profile) -> Animation
+    def with_poster: (Surface poster) -> Animation
+
+    def width: () -> Integer
+    def height: () -> Integer
+    def frames: () -> Array[Frame]
+    def loop_count: () -> LoopCount
+    def color_space: () -> Symbol
+    def icc_profile: () -> IccProfile?
+    def poster: () -> Surface?
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
+  class LossEntry
+    def self.new: (String | Symbol detail, ?(String | Symbol)? code) -> LossEntry
+
+    def code: () -> String?
+    def detail: () -> String
+    def to_s: () -> String
     def ==: (untyped other) -> bool
     def eql?: (untyped other) -> bool
     def hash: () -> Integer
@@ -64,6 +252,7 @@ module Eikopixel
 
     def push: (String | Symbol loss) -> nil
     def faithful?: () -> bool
+    def entries: () -> Array[LossEntry]
     def losses: () -> Array[String]
     def into_losses: () -> Array[String]
     def to_s: () -> String
@@ -71,6 +260,14 @@ module Eikopixel
     def eql?: (untyped other) -> bool
     def hash: () -> Integer
     def inspect: () -> String
+  end
+
+  module ToNativeSurface
+    def to_native_surface: () -> Surface
+  end
+
+  module ToAnimation
+    def to_animation: () -> Animation?
   end
 
   class LossError < StandardError

@@ -236,7 +236,8 @@ RSpec.describe Eikopixel::Surface do
     end
 
     it "accepts every ColorType symbol in Surface.new" do
-      %i[rgba8 rgb8 indexed8 gray8 gray_alpha8].each do |color_type|
+      %i[rgba8 rgb8 indexed8 gray8 gray_alpha8
+         rgba16 rgb16 gray16 gray_alpha16 cmyk8].each do |color_type|
         surface = described_class.new(
           width: 1, height: 1, stride: 1, pixels: "\x00".b,
           color_type: color_type
